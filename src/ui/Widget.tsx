@@ -1,4 +1,4 @@
-import { useState, type CSSProperties, type DragEvent, type MouseEvent, type ReactNode } from 'react';
+import { useEffect, useState, type CSSProperties, type DragEvent, type MouseEvent, type ReactNode } from 'react';
 import type { Item, ItemPatch } from '../core/model';
 import { doneToday, isUrgentTask, plainTodos, upcomingEvents, urgentTasks } from '../core/selectors';
 import type { ItemsStore } from '../core/store';
@@ -244,28 +244,48 @@ function Row({ item, store, now, index, dragging, canDropOn, onDragStartItem, on
   );
 }
 
-/** 끌어 온 항목을 놓을 수 있는 칸. 위에 올리면 점선 테두리가 보인다. */
-function Zone({ testId, onDropId, children }: { testId: string; onDropId(id: string): void; children: ReactNode }) {
+/**
+ * 끌어 온 항목을 놓을 수 있는 칸. 위젯 안의 항목을 끄는 중(active)일 때만 위에 올리면 점선 테두리가 보인다.
+ * 끌기가 끝나면(active가 꺼지면) 놓은 곳이 어디든 점선은 반드시 사라진다.
+ */
+function Zone({
+  testId,
+  active,
+  onDropId,
+  children,
+}: {
+  testId: string;
+  active: boolean;
+  onDropId(id: string): void;
+  children: ReactNode;
+}) {
   const [over, setOver] = useState(false);
+  useEffect(() => {
+    if (!active) setOver(false);
+  }, [active]);
+  const shown = over && active;
   return (
     <div
       data-testid={testId}
+      data-over={String(shown)}
       onDragOver={(e) => {
+        if (!active) return;
         e.preventDefault();
         e.dataTransfer.dropEffect = 'move';
         setOver(true);
       }}
       onDragLeave={() => setOver(false)}
       onDrop={(e) => {
-        e.preventDefault();
         setOver(false);
+        if (!active) return;
+        e.preventDefault();
         const id = e.dataTransfer.getData('text/plain');
         if (id) onDropId(id);
       }}
       style={{
         minHeight: 28,
         borderRadius: 8,
-        outline: over ? `2px dashed ${color.blue}` : '2px dashed transparent',
+        outline: shown ? `2px dashed ${color.blue}` : '2px dashed transparent',
         outlineOffset: 2,
       }}
     >
@@ -295,6 +315,21 @@ export function Widget({ store, hotkeyLabel, notice, onRaise, onOpenQuick, onOpe
 
   const [dragId, setDragId] = useState<string | null>(null);
   const dragging = dragId ? (store.items.find((i) => i.id === dragId) ?? null) : null;
+  // 끌기가 끝났다는 알림(dragend)이 오지 않는 경우(끌던 행이 다시 그려진 경우 등)에도 표시가 남지 않도록,
+  // 끄는 중에는 오지 않는 마우스 움직임·놓기·끝 알림이 문서에서 보이면 끌기 상태를 정리한다.
+  useEffect(() => {
+    if (!dragId) return;
+    const clear = () => setDragId(null);
+    const later = () => setTimeout(clear, 0);
+    document.addEventListener('mousemove', clear);
+    document.addEventListener('dragend', later, true);
+    document.addEventListener('drop', later, true);
+    return () => {
+      document.removeEventListener('mousemove', clear);
+      document.removeEventListener('dragend', later, true);
+      document.removeEventListener('drop', later, true);
+    };
+  }, [dragId]);
 
   type ListKey = 'event' | 'urgent' | 'todo';
   const lists: Record<ListKey, Item[]> = { event: eventsActive, urgent, todo: todos };
@@ -325,6 +360,7 @@ export function Widget({ store, hotkeyLabel, notice, onRaise, onOpenQuick, onOpe
   const keyOf = (it: Item): ListKey => (it.kind === 'event' ? 'event' : isUrgent(it) ? 'urgent' : 'todo');
   const dropOnZone = (id: string, key: ListKey) => {
     const it = store.items.find((i) => i.id === id);
+    setDragId(null);
     if (it) place(it, key, null);
   };
   const rowProps = {
@@ -337,6 +373,7 @@ export function Widget({ store, hotkeyLabel, notice, onRaise, onOpenQuick, onOpe
     onDragEndItem: () => setDragId(null),
     onDropOnto: (id: string, target: Item) => {
       const it = store.items.find((i) => i.id === id);
+      setDragId(null);
       if (it && !target.done) place(it, keyOf(target), target.id);
     },
     onMove: (it: Item, target: 'urgent' | 'todo') => place(it, target, null),
@@ -423,7 +460,7 @@ export function Widget({ store, hotkeyLabel, notice, onRaise, onOpenQuick, onOpe
       >
       <div data-testid="widget-content">
       {eventsShown.length > 0 && (
-        <Zone testId="event-zone" onDropId={(id) => dropOnZone(id, 'event')}>
+        <Zone testId="event-zone" active={!!dragging} onDropId={(id) => dropOnZone(id, 'event')}>
           <h3 style={{ fontSize: 12, color: color.sub, margin: '8px 0 4px' }}>🗓 일정</h3>
           <ul data-testid="event-list" style={listStyle}>
             {eventsShown.map((it) => (
@@ -433,7 +470,7 @@ export function Widget({ store, hotkeyLabel, notice, onRaise, onOpenQuick, onOpe
         </Zone>
       )}
 
-      <Zone testId="urgent-zone" onDropId={(id) => dropOnZone(id, 'urgent')}>
+      <Zone testId="urgent-zone" active={!!dragging} onDropId={(id) => dropOnZone(id, 'urgent')}>
         <h3 style={{ fontSize: 12, color: color.sub, margin: '8px 0 4px' }}>🔥 급한 것</h3>
         <ul data-testid="urgent-list" style={listStyle}>
           {urgentShown.map(({ it, n }) => (
@@ -442,7 +479,7 @@ export function Widget({ store, hotkeyLabel, notice, onRaise, onOpenQuick, onOpe
         </ul>
       </Zone>
 
-      <Zone testId="todo-zone" onDropId={(id) => dropOnZone(id, 'todo')}>
+      <Zone testId="todo-zone" active={!!dragging} onDropId={(id) => dropOnZone(id, 'todo')}>
         <h3 style={{ fontSize: 12, color: color.sub, margin: '12px 0 4px' }}>📝 할일 ({todos.length})</h3>
         <ul data-testid="todo-list" style={listStyle}>
           {todosShown.map(({ it, n }) => (

@@ -510,4 +510,49 @@ describe('Widget', () => {
       expect(store.updateMany).not.toHaveBeenCalled();
     });
   });
+
+  describe('끌기가 끝나면 점선 표시가 남지 않는다', () => {
+    const dt = () => {
+      const data: Record<string, string> = {};
+      return { setData: (k: string, v: string) => (data[k] = v), getData: (k: string) => data[k] ?? '', effectAllowed: '', dropEffect: '' };
+    };
+    const over = (zone: string) => screen.getByTestId(zone).getAttribute('data-over');
+
+    test('칸 위로 끌면 점선이 보이고, 끌기가 끝나면(놓지 않고 취소해도) 사라진다', () => {
+      setup([item({ text: '가' }), item({ text: '나', urgent: true })]);
+      const transfer = dt();
+      const row = screen.getByText('가').closest('li')!;
+      fireEvent.dragStart(row, { dataTransfer: transfer });
+      fireEvent.dragOver(screen.getByTestId('urgent-zone'), { dataTransfer: transfer });
+      expect(over('urgent-zone')).toBe('true');
+      fireEvent.dragEnd(row);
+      expect(over('urgent-zone')).toBe('false');
+    });
+
+    test('칸 위에서 항목 위로 옮겨 가 놓아도 칸의 점선이 남지 않는다', () => {
+      setup([item({ text: '가', createdAt: 1 }), item({ text: '나', createdAt: 2 })]);
+      const transfer = dt();
+      fireEvent.dragStart(screen.getByText('가').closest('li')!, { dataTransfer: transfer });
+      fireEvent.dragOver(screen.getByTestId('todo-zone'), { dataTransfer: transfer });
+      expect(over('todo-zone')).toBe('true');
+      fireEvent.drop(screen.getByText('나').closest('li')!, { dataTransfer: transfer });
+      expect(over('todo-zone')).toBe('false');
+    });
+
+    test('끝났다는 알림(dragend)이 오지 않아도 마우스를 움직이면 정리된다', () => {
+      setup([item({ text: '가' })]);
+      const transfer = dt();
+      fireEvent.dragStart(screen.getByText('가').closest('li')!, { dataTransfer: transfer });
+      fireEvent.dragOver(screen.getByTestId('urgent-zone'), { dataTransfer: transfer });
+      expect(over('urgent-zone')).toBe('true');
+      fireEvent.mouseMove(document.body);
+      expect(over('urgent-zone')).toBe('false');
+    });
+
+    test('항목이 아닌 것(글자, 파일 등)을 끌어 와도 점선이 생기지 않는다', () => {
+      setup([item({ text: '가' })]);
+      fireEvent.dragOver(screen.getByTestId('todo-zone'), { dataTransfer: dt() });
+      expect(over('todo-zone')).toBe('false');
+    });
+  });
 });
