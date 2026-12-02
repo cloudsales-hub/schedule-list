@@ -55,11 +55,11 @@ const moveButton: CSSProperties = {
 };
 
 /** X 모양 삭제 버튼. 마우스를 올리면 빨갛게 바뀐다. */
-function DeleteButton({ onClick }: { onClick(e: MouseEvent): void }) {
+function DeleteButton({ onClick, label = '삭제' }: { onClick(e: MouseEvent): void; label?: string }) {
   const [hover, setHover] = useState(false);
   return (
     <button
-      aria-label="삭제"
+      aria-label={label}
       title="삭제"
       onClick={onClick}
       onMouseEnter={() => setHover(true)}
@@ -294,6 +294,57 @@ function Zone({
   );
 }
 
+const DONE_OPEN_KEY = 'doneOpen';
+const hhmm = (ms: number) => {
+  const d = new Date(ms);
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+};
+
+/** 맨 아래 "완료한 일 N" 줄. 누르면 오늘 완료한 항목이 최근 순서로 펼쳐지고, 펼침 상태는 기억한다. */
+function DoneSection({ items, store }: { items: Item[]; store: ItemsStore }) {
+  const [open, setOpen] = useState(() => {
+    try {
+      return localStorage.getItem(DONE_OPEN_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
+  if (items.length === 0) return null;
+  const toggle = () => {
+    const next = !open;
+    setOpen(next);
+    try {
+      localStorage.setItem(DONE_OPEN_KEY, next ? '1' : '0');
+    } catch {
+      /* 저장하지 못해도 이번 화면에서는 동작한다 */
+    }
+  };
+  return (
+    <div style={{ marginTop: 12, borderTop: '0.5px solid rgba(255,255,255,0.25)', paddingTop: 6 }}>
+      <button
+        aria-expanded={open}
+        onClick={toggle}
+        style={{ width: '100%', display: 'flex', justifyContent: 'space-between', background: 'transparent', border: 'none', color: color.blue, cursor: 'pointer', fontSize: 12, padding: '2px 0' }}
+      >
+        <span>완료한 일 {items.length}</span>
+        <span aria-hidden="true">{open ? '⌃' : '⌄'}</span>
+      </button>
+      {open && (
+        <ul data-testid="done-list" style={listStyle}>
+          {[...items].reverse().map((it) => (
+            <li key={it.id} data-testid="done-row" style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '4px 0', fontSize: 13 }}>
+              <DoneToggle done label={`${it.text} 완료 취소`} onToggle={() => void store.update(it.id, { done: false })} />
+              <span style={{ ...ellipsis, flex: 1, minWidth: 0, textDecoration: 'line-through', color: color.sub }}>{it.text}</span>
+              <span style={{ fontSize: 11, color: color.sub, flexShrink: 0 }}>{hhmm(it.updatedAt)}</span>
+              <DeleteButton label={`${it.text} 삭제`} onClick={(e) => { stop(e); void store.remove(it.id); }} />
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 /** 완료하지 않은 항목에만 1부터 번호를 붙이고, 완료한 항목은 번호 칸만 비워 둔다. */
 function withNumbers(list: Item[]): { it: Item; n: number | null }[] {
   let n = 0;
@@ -305,13 +356,12 @@ export function Widget({ store, hotkeyLabel, notice, onRaise, onOpenQuick, onOpe
   const now = useNow();
   const urgent = urgentTasks(store.items, now);
   const todos = plainTodos(store.items);
-  // 오늘 완료한 항목은 각 목록 맨 아래에 남긴다(자정이 지나면 사라진다).
-  const doneTasks = doneToday(store.items, now).filter((i) => i.kind === 'task');
-  const eventsActive = upcomingEvents(store.items, now).filter((i) => !i.done);
-  const eventsShown = [...eventsActive, ...doneToday(store.items, now).filter((i) => i.kind === 'event')];
+  // 오늘 완료한 항목은 목록에서 빠지고 맨 아래 "완료한 일" 칸에 모인다(자정이 지나면 비워진다).
+  const doneAll = doneToday(store.items, now);
+  const eventsShown = upcomingEvents(store.items, now).filter((i) => !i.done);
   const isUrgent = isUrgentTask;
-  const urgentShown = withNumbers([...urgent, ...doneTasks.filter(isUrgent)]);
-  const todosShown = withNumbers([...todos, ...doneTasks.filter((i) => !isUrgent(i))]);
+  const urgentShown = withNumbers(urgent);
+  const todosShown = withNumbers(todos);
 
   const [dragId, setDragId] = useState<string | null>(null);
   const dragging = dragId ? (store.items.find((i) => i.id === dragId) ?? null) : null;
@@ -332,7 +382,7 @@ export function Widget({ store, hotkeyLabel, notice, onRaise, onOpenQuick, onOpe
   }, [dragId]);
 
   type ListKey = 'event' | 'urgent' | 'todo';
-  const lists: Record<ListKey, Item[]> = { event: eventsActive, urgent, todo: todos };
+  const lists: Record<ListKey, Item[]> = { event: eventsShown, urgent, todo: todos };
 
   /**
    * dragged를 key 목록의 beforeId 항목 앞(null이면 맨 끝)에 넣는다. 다른 칸이면 급한 것/할일도 함께 바꾼다.
@@ -487,6 +537,7 @@ export function Widget({ store, hotkeyLabel, notice, onRaise, onOpenQuick, onOpe
           ))}
         </ul>
       </Zone>
+      <DoneSection items={doneAll} store={store} />
       </div>
       </div>
 

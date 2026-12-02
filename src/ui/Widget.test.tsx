@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, test, vi } from 'vitest';
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { Item } from '../core/model';
 import type { ItemsStore } from '../core/store';
@@ -87,13 +87,13 @@ describe('Widget', () => {
     expect(screen.queryByTestId('event-list')).toBeNull();
   });
 
-  test('지난 일정은 보이지 않고, 오늘 완료한 일정은 완료 표시로 남는다', () => {
+  test('지난 일정은 보이지 않고, 오늘 완료한 일정은 일정 칸에서 빠진다', () => {
     setup([
       item({ text: '어제 미팅', kind: 'event', due: '2026-11-19T10:00', hasTime: true }),
       item({ text: '2시 미팅', kind: 'event', due: '2026-11-20T14:00', hasTime: true, done: true, updatedAt: NOW.getTime() }),
     ]);
     expect(screen.queryByText('어제 미팅')).toBeNull();
-    expect(within(screen.getByTestId('event-list')).getByText('2시 미팅')).toBeInTheDocument();
+    expect(screen.queryByTestId('event-list')).toBeNull();
   });
 
   test('마감 라벨을 보여 준다', () => {
@@ -239,24 +239,6 @@ describe('Widget', () => {
     expect(screen.queryByRole('button', { name: /대시보드/ })).toBeNull();
   });
 
-  test('오늘 완료한 항목은 사라지지 않고 완료 표시와 함께 남는다', () => {
-    const done = item({ text: '전화 회신', done: true, updatedAt: new Date('2026-11-20T08:00').getTime() });
-    const yesterday = item({ text: '어제 끝낸 일', done: true, updatedAt: new Date('2026-11-19T10:00').getTime() });
-    const open = item({ text: '남은 일' });
-    const { store } = setup([open, done, yesterday]);
-    expect(screen.getByText(/할일 \(1\)/)).toBeInTheDocument();
-    expect(screen.queryByText('어제 끝낸 일')).toBeNull();
-    const row = screen.getByText('전화 회신').closest('[data-testid="row"]') as HTMLElement;
-    expect(within(row).getByText('완료')).toBeInTheDocument();
-    expect(screen.getByText('전화 회신')).toHaveStyle({ textDecoration: 'line-through' });
-    const box = within(row).getByRole('checkbox');
-    expect(box).toHaveAttribute('aria-checked', 'true');
-    fireEvent.click(box);
-    expect(store.update).toHaveBeenCalledWith(done.id, { done: false });
-    const rows = screen.getAllByTestId('row').map((r) => r.textContent);
-    expect(rows.findIndex((t) => t?.includes('남은 일'))).toBeLessThan(rows.findIndex((t) => t?.includes('전화 회신')));
-  });
-
   test('메모 글자를 누르면 그 자리에서 고치고 Enter로 저장한다', async () => {
     const it = item({ text: '견적서 보내기', due: '2026-11-25T00:00' });
     const { store, onOpenSettings } = setup([it]);
@@ -380,10 +362,6 @@ describe('Widget', () => {
       expect(screen.getByRole('button', { name: '전화하기 급한 것에서 내리기' })).toHaveTextContent('할일');
     });
 
-    test('완료한 항목은 끌 수 없다', () => {
-      setup([item({ text: '끝난 일', done: true, updatedAt: NOW.getTime() })]);
-      expect(screen.getByText('끝난 일').closest('li')).toHaveAttribute('draggable', 'false');
-    });
   });
 
   describe('번호', () => {
@@ -503,12 +481,6 @@ describe('Widget', () => {
       expect(patchOf(store, flagged.id)).toEqual({ order: 2000 });
     });
 
-    test('완료한 항목은 순서 바꾸기의 대상이 아니다', () => {
-      const done = item({ text: '끝', done: true, updatedAt: NOW.getTime() });
-      const { store } = setup([done, item({ text: '가' })]);
-      dragOnto('가', rowOf('끝'));
-      expect(store.updateMany).not.toHaveBeenCalled();
-    });
   });
 
   describe('끌기가 끝나면 점선 표시가 남지 않는다', () => {
@@ -553,6 +525,67 @@ describe('Widget', () => {
       setup([item({ text: '가' })]);
       fireEvent.dragOver(screen.getByTestId('todo-zone'), { dataTransfer: dt() });
       expect(over('todo-zone')).toBe('false');
+    });
+  });
+
+  describe('완료한 일 칸', () => {
+    beforeEach(() => localStorage.removeItem('doneOpen'));
+    const at = (h: number, m: number) => new Date(2026, 10, 20, h, m).getTime();
+    const doneItems = () => [
+      item({ text: '메일 회신', done: true, updatedAt: at(10, 5) }),
+      item({ text: '세금계산서 발행', done: true, updatedAt: at(11, 20) }),
+      item({ text: '어제 끝낸 일', done: true, updatedAt: new Date(2026, 10, 19, 10, 0).getTime() }),
+    ];
+
+    test('오늘 완료한 항목 수가 접힌 줄에 보이고, 항목은 목록에서 빠진다', () => {
+      setup([item({ text: '남은 일' }), ...doneItems()]);
+      expect(screen.getByRole('button', { name: /완료한 일 2/ })).toHaveAttribute('aria-expanded', 'false');
+      expect(screen.queryByText('메일 회신')).toBeNull();
+      expect(screen.getByText(/할일 \(1\)/)).toBeInTheDocument();
+      expect(within(screen.getByTestId('todo-list')).queryByText('메일 회신')).toBeNull();
+    });
+
+    test('오늘 완료한 것이 없으면 칸이 보이지 않는다', () => {
+      setup([item({ text: '남은 일' }), doneItems()[2]]);
+      expect(screen.queryByRole('button', { name: /완료한 일/ })).toBeNull();
+    });
+
+    test('누르면 펼쳐져 최근에 완료한 순서로 완료 시각과 함께 보인다', () => {
+      setup(doneItems());
+      fireEvent.click(screen.getByRole('button', { name: /완료한 일/ }));
+      expect(screen.getByRole('button', { name: /완료한 일/ })).toHaveAttribute('aria-expanded', 'true');
+      const rows = within(screen.getByTestId('done-list')).getAllByTestId('done-row');
+      expect(rows.map((r) => r.textContent)).toEqual([expect.stringContaining('세금계산서 발행'), expect.stringContaining('메일 회신')]);
+      expect(rows[0]).toHaveTextContent('11:20');
+      expect(rows[1]).toHaveTextContent('10:05');
+      expect(screen.getByText('메일 회신')).toHaveStyle({ textDecoration: 'line-through' });
+      expect(screen.queryByText('어제 끝낸 일')).toBeNull();
+    });
+
+    test('다시 누르면 접힌다', () => {
+      setup(doneItems());
+      const btn = screen.getByRole('button', { name: /완료한 일/ });
+      fireEvent.click(btn);
+      fireEvent.click(btn);
+      expect(screen.queryByTestId('done-list')).toBeNull();
+    });
+
+    test('펼친 상태는 기억되어 다시 열어도 유지된다', () => {
+      setup(doneItems());
+      fireEvent.click(screen.getByRole('button', { name: /완료한 일/ }));
+      cleanup();
+      setup(doneItems());
+      expect(screen.getByTestId('done-list')).toBeInTheDocument();
+    });
+
+    test('체크를 누르면 완료가 취소되고, X를 누르면 삭제된다', () => {
+      const items = doneItems();
+      const { store } = setup(items);
+      fireEvent.click(screen.getByRole('button', { name: /완료한 일/ }));
+      fireEvent.click(screen.getByRole('checkbox', { name: '메일 회신 완료 취소' }));
+      expect(store.update).toHaveBeenCalledWith(items[0].id, { done: false });
+      fireEvent.click(screen.getByRole('button', { name: '메일 회신 삭제' }));
+      expect(store.remove).toHaveBeenCalledWith(items[0].id);
     });
   });
 });
