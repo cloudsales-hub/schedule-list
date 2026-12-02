@@ -562,6 +562,16 @@ describe('Widget', () => {
       expect(screen.queryByText('어제 끝낸 일')).toBeNull();
     });
 
+    test('펼침 아이콘은 크고 선명한 화살표 그림이며 펼치면 방향이 바뀐다', () => {
+      setup(doneItems());
+      const icon = () => screen.getByTestId('done-chevron');
+      expect(icon().tagName.toLowerCase()).toBe('svg');
+      expect(Number(icon().getAttribute('width'))).toBeGreaterThanOrEqual(16);
+      const closed = icon().innerHTML;
+      fireEvent.click(screen.getByRole('button', { name: /완료한 일/ }));
+      expect(icon().innerHTML).not.toBe(closed);
+    });
+
     test('다시 누르면 접힌다', () => {
       setup(doneItems());
       const btn = screen.getByRole('button', { name: /완료한 일/ });

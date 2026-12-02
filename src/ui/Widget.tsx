@@ -324,10 +324,24 @@ function DoneSection({ items, store }: { items: Item[]; store: ItemsStore }) {
       <button
         aria-expanded={open}
         onClick={toggle}
-        style={{ width: '100%', display: 'flex', justifyContent: 'space-between', background: 'transparent', border: 'none', color: color.blue, cursor: 'pointer', fontSize: 12, padding: '2px 0' }}
+        style={{ width: '100%', display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: 'transparent', border: 'none', color: color.blue, cursor: 'pointer', fontSize: 13, padding: '4px 0' }}
       >
         <span>완료한 일 {items.length}</span>
-        <span aria-hidden="true">{open ? '⌃' : '⌄'}</span>
+        <svg
+          data-testid="done-chevron"
+          width="22"
+          height="22"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2.6"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+          style={{ background: 'rgba(106,169,255,0.18)', borderRadius: 6, padding: 2 }}
+        >
+          <path d={open ? 'M6 15 L12 9 L18 15' : 'M6 9 L12 15 L18 9'} />
+        </svg>
       </button>
       {open && (
         <ul data-testid="done-list" style={listStyle}>
