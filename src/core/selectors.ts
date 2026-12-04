@@ -73,3 +73,17 @@ export function doneToday(items: Item[], now: Date): Item[] {
   const start = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
   return items.filter((i) => i.done && !i.deleted && i.updatedAt >= start).sort((a, b) => a.updatedAt - b.updatedAt);
 }
+
+/** 그 날이 속한 주의 월요일 0시. */
+export function startOfWeek(d: Date): Date {
+  const x = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  x.setDate(x.getDate() - ((x.getDay() + 6) % 7));
+  return x;
+}
+
+/** 그 날(0시~24시)에 완료한 항목, 최근에 완료한 순서. */
+export function doneOnDay(items: Item[], day: Date): Item[] {
+  const start = new Date(day.getFullYear(), day.getMonth(), day.getDate()).getTime();
+  const end = new Date(day.getFullYear(), day.getMonth(), day.getDate() + 1).getTime();
+  return items.filter((i) => i.done && !i.deleted && i.updatedAt >= start && i.updatedAt < end).sort((a, b) => b.updatedAt - a.updatedAt);
+}

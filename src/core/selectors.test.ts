@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import type { Item } from './model';
 import { createItem, updateItem } from './model';
-import { doneToday, markedDays, plainTodos, soonTasks, upcomingEvents, urgentTasks } from './selectors';
+import { doneOnDay, doneToday, startOfWeek, markedDays, plainTodos, soonTasks, upcomingEvents, urgentTasks } from './selectors';
 
 const now = new Date('2026-11-20T09:00');
 
@@ -212,5 +212,30 @@ describe('직접 정한 순서(order)', () => {
       mk({ id: 'late', kind: 'event', due: '2026-11-20T18:00', order: 1000 }),
     ];
     expect(upcomingEvents(items, now).map((i) => i.id)).toEqual(['late', 'early']);
+  });
+});
+
+describe('startOfWeek', () => {
+  test('월요일 0시를 돌려준다(일요일은 그 전 월요일)', () => {
+    expect(startOfWeek(new Date('2026-11-20T15:00'))).toEqual(new Date('2026-11-16T00:00'));
+    expect(startOfWeek(new Date('2026-11-22T23:59'))).toEqual(new Date('2026-11-16T00:00'));
+    expect(startOfWeek(new Date('2026-11-23T00:00'))).toEqual(new Date('2026-11-23T00:00'));
+  });
+});
+
+describe('doneOnDay', () => {
+  const mk = (id: string, at: string, over: Partial<Item> = {}): Item => ({
+    id, text: id, kind: 'task', due: null, hasTime: false, done: true, deleted: false, createdAt: 0, updatedAt: new Date(at).getTime(), ...over,
+  });
+  test('그날 완료한 항목만 최근 순서로 돌려준다', () => {
+    const items = [
+      mk('a', '2026-11-20T09:00'),
+      mk('b', '2026-11-20T18:00'),
+      mk('c', '2026-11-19T23:59'),
+      mk('d', '2026-11-21T00:00'),
+      mk('e', '2026-11-20T10:00', { deleted: true }),
+      mk('f', '2026-11-20T10:00', { done: false }),
+    ];
+    expect(doneOnDay(items, new Date('2026-11-20T12:00')).map((i) => i.id)).toEqual(['b', 'a']);
   });
 });

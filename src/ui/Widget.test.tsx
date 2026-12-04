@@ -528,38 +528,74 @@ describe('Widget', () => {
     });
   });
 
-  describe('완료한 일 칸', () => {
+  describe('완료한 일 칸 (주간 달력)', () => {
     beforeEach(() => localStorage.removeItem('doneOpen'));
-    const at = (h: number, m: number) => new Date(2026, 10, 20, h, m).getTime();
+    const at = (d: number, h: number, m: number) => new Date(2026, 10, d, h, m).getTime();
+    // NOW = 2026-11-20(금). 이번 주 = 11/16(월) ~ 11/22(일)
     const doneItems = () => [
-      item({ text: '메일 회신', done: true, updatedAt: at(10, 5) }),
-      item({ text: '세금계산서 발행', done: true, updatedAt: at(11, 20) }),
-      item({ text: '어제 끝낸 일', done: true, updatedAt: new Date(2026, 10, 19, 10, 0).getTime() }),
+      item({ text: '메일 회신', done: true, updatedAt: at(20, 10, 5) }),
+      item({ text: '세금계산서 발행', done: true, updatedAt: at(20, 11, 20) }),
+      item({ text: '어제 끝낸 일', done: true, updatedAt: at(19, 10, 0) }),
+      item({ text: '지난주 끝낸 일', done: true, updatedAt: at(12, 9, 0) }),
     ];
+    const header = () => screen.getByRole('button', { name: /완료한 일/ });
+    const open = () => fireEvent.click(header());
+    const cell = (name: RegExp) => screen.getByRole('button', { name });
 
-    test('오늘 완료한 항목 수가 접힌 줄에 보이고, 항목은 목록에서 빠진다', () => {
+    test('이번 주 완료 건수가 접힌 줄에 보이고, 항목은 목록에서 빠진다', () => {
       setup([item({ text: '남은 일' }), ...doneItems()]);
-      expect(screen.getByRole('button', { name: /완료한 일 2/ })).toHaveAttribute('aria-expanded', 'false');
+      expect(header()).toHaveTextContent('이번 주 3건');
+      expect(header()).toHaveAttribute('aria-expanded', 'false');
       expect(screen.queryByText('메일 회신')).toBeNull();
       expect(screen.getByText(/할일 \(1\)/)).toBeInTheDocument();
-      expect(within(screen.getByTestId('todo-list')).queryByText('메일 회신')).toBeNull();
     });
 
-    test('오늘 완료한 것이 없으면 칸이 보이지 않는다', () => {
-      setup([item({ text: '남은 일' }), doneItems()[2]]);
+    test('완료한 항목이 하나도 없으면 칸이 보이지 않는다', () => {
+      setup([item({ text: '남은 일' })]);
       expect(screen.queryByRole('button', { name: /완료한 일/ })).toBeNull();
     });
 
-    test('누르면 펼쳐져 최근에 완료한 순서로 완료 시각과 함께 보인다', () => {
+    test('펼치면 이번 주 범위와 요일별 건수, 오늘 완료한 목록이 보인다', () => {
       setup(doneItems());
-      fireEvent.click(screen.getByRole('button', { name: /완료한 일/ }));
-      expect(screen.getByRole('button', { name: /완료한 일/ })).toHaveAttribute('aria-expanded', 'true');
+      open();
+      expect(screen.getByTestId('done-week-range')).toHaveTextContent('11월 16일 – 11월 22일');
+      expect(cell(/20일.*2건/)).toHaveAttribute('aria-pressed', 'true');
+      expect(cell(/19일.*1건/)).toHaveAttribute('aria-pressed', 'false');
+      expect(cell(/16일.*0건/)).toBeInTheDocument();
       const rows = within(screen.getByTestId('done-list')).getAllByTestId('done-row');
       expect(rows.map((r) => r.textContent)).toEqual([expect.stringContaining('세금계산서 발행'), expect.stringContaining('메일 회신')]);
       expect(rows[0]).toHaveTextContent('11:20');
-      expect(rows[1]).toHaveTextContent('10:05');
       expect(screen.getByText('메일 회신')).toHaveStyle({ textDecoration: 'line-through' });
       expect(screen.queryByText('어제 끝낸 일')).toBeNull();
+    });
+
+    test('다른 요일 칸을 누르면 그날 목록으로 바뀐다', () => {
+      setup(doneItems());
+      open();
+      fireEvent.click(cell(/19일/));
+      expect(screen.getByText('어제 끝낸 일')).toBeInTheDocument();
+      expect(screen.queryByText('메일 회신')).toBeNull();
+      expect(cell(/19일/)).toHaveAttribute('aria-pressed', 'true');
+    });
+
+    test('완료한 것이 없는 날은 안내 문구를 보여 준다', () => {
+      setup(doneItems());
+      open();
+      fireEvent.click(cell(/16일/));
+      expect(screen.getByText('이 날 완료한 일이 없어요.')).toBeInTheDocument();
+    });
+
+    test('이전 주로 넘길 수 있고, 이번 주보다 뒤로는 넘어가지 않는다', () => {
+      setup(doneItems());
+      open();
+      expect(screen.getByRole('button', { name: '다음 주' })).toHaveAttribute('aria-disabled', 'true');
+      fireEvent.click(screen.getByRole('button', { name: '다음 주' }));
+      expect(screen.getByTestId('done-week-range')).toHaveTextContent('11월 16일 – 11월 22일');
+      fireEvent.click(screen.getByRole('button', { name: '이전 주' }));
+      expect(screen.getByTestId('done-week-range')).toHaveTextContent('11월 9일 – 11월 15일');
+      expect(screen.getByRole('button', { name: '다음 주' })).not.toHaveAttribute('aria-disabled', 'true');
+      fireEvent.click(cell(/12일/));
+      expect(screen.getByText('지난주 끝낸 일')).toBeInTheDocument();
     });
 
     test('펼침 아이콘은 크고 선명한 화살표 그림이며 펼치면 방향이 바뀐다', () => {
@@ -568,21 +604,20 @@ describe('Widget', () => {
       expect(icon().tagName.toLowerCase()).toBe('svg');
       expect(Number(icon().getAttribute('width'))).toBeGreaterThanOrEqual(16);
       const closed = icon().innerHTML;
-      fireEvent.click(screen.getByRole('button', { name: /완료한 일/ }));
+      open();
       expect(icon().innerHTML).not.toBe(closed);
     });
 
     test('다시 누르면 접힌다', () => {
       setup(doneItems());
-      const btn = screen.getByRole('button', { name: /완료한 일/ });
-      fireEvent.click(btn);
-      fireEvent.click(btn);
+      open();
+      open();
       expect(screen.queryByTestId('done-list')).toBeNull();
     });
 
     test('펼친 상태는 기억되어 다시 열어도 유지된다', () => {
       setup(doneItems());
-      fireEvent.click(screen.getByRole('button', { name: /완료한 일/ }));
+      open();
       cleanup();
       setup(doneItems());
       expect(screen.getByTestId('done-list')).toBeInTheDocument();
@@ -591,7 +626,7 @@ describe('Widget', () => {
     test('체크를 누르면 완료가 취소되고, X를 누르면 삭제된다', () => {
       const items = doneItems();
       const { store } = setup(items);
-      fireEvent.click(screen.getByRole('button', { name: /완료한 일/ }));
+      open();
       fireEvent.click(screen.getByRole('checkbox', { name: '메일 회신 완료 취소' }));
       expect(store.update).toHaveBeenCalledWith(items[0].id, { done: false });
       fireEvent.click(screen.getByRole('button', { name: '메일 회신 삭제' }));

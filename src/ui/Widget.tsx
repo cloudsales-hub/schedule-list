@@ -1,6 +1,6 @@
 import { useEffect, useState, type CSSProperties, type DragEvent, type MouseEvent, type ReactNode } from 'react';
 import type { Item, ItemPatch } from '../core/model';
-import { doneToday, isUrgentTask, plainTodos, upcomingEvents, urgentTasks } from '../core/selectors';
+import { doneOnDay, isUrgentTask, plainTodos, startOfWeek, upcomingEvents, urgentTasks } from '../core/selectors';
 import type { ItemsStore } from '../core/store';
 import { DoneBadge, DoneToggle } from './DoneToggle';
 import { dueLabel } from './dueLabel';
@@ -300,8 +300,16 @@ const hhmm = (ms: number) => {
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 };
 
-/** 맨 아래 "완료한 일 N" 줄. 누르면 오늘 완료한 항목이 최근 순서로 펼쳐지고, 펼침 상태는 기억한다. */
-function DoneSection({ items, store }: { items: Item[]; store: ItemsStore }) {
+const DAY_NAMES = ['일', '월', '화', '수', '목', '금', '토'];
+const md = (d: Date) => `${d.getMonth() + 1}월 ${d.getDate()}일`;
+const addDays = (d: Date, n: number) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+const heat = (n: number) => (n === 0 ? 'rgba(255,255,255,0.06)' : n <= 2 ? 'rgba(106,169,255,0.22)' : n <= 4 ? 'rgba(106,169,255,0.48)' : 'rgba(106,169,255,0.78)');
+
+/**
+ * 맨 아래 "완료한 일 · 이번 주 N건" 줄. 누르면 일주일 달력(요일별 완료 건수)과 고른 날의 완료 목록이 펼쳐진다.
+ * 주 단위로만 넘길 수 있고(이번 주보다 뒤로는 못 간다), 펼침 상태는 기억한다.
+ */
+function DoneSection({ items, now, store }: { items: Item[]; now: Date; store: ItemsStore }) {
   const [open, setOpen] = useState(() => {
     try {
       return localStorage.getItem(DONE_OPEN_KEY) === '1';
@@ -309,7 +317,19 @@ function DoneSection({ items, store }: { items: Item[]; store: ItemsStore }) {
       return false;
     }
   });
-  if (items.length === 0) return null;
+  const [weekOffset, setWeekOffset] = useState(0); // 0 = 이번 주, -1 = 지난주 …
+  const [dayIndex, setDayIndex] = useState<number | null>(null); // 월요일=0 … 일요일=6, null이면 오늘(이번 주)/월요일(다른 주)
+  if (!items.some((i) => i.done && !i.deleted)) return null;
+
+  const thisMonday = startOfWeek(now);
+  const monday = addDays(thisMonday, weekOffset * 7);
+  const days = Array.from({ length: 7 }, (_, i) => addDays(monday, i));
+  const todayIndex = (now.getDay() + 6) % 7;
+  const selected = dayIndex ?? (weekOffset === 0 ? todayIndex : 0);
+  const perDay = days.map((d) => doneOnDay(items, d));
+  const weekThis = Array.from({ length: 7 }, (_, i) => doneOnDay(items, addDays(thisMonday, i)).length).reduce((a, b) => a + b, 0);
+  const list = perDay[selected];
+
   const toggle = () => {
     const next = !open;
     setOpen(next);
@@ -319,6 +339,14 @@ function DoneSection({ items, store }: { items: Item[]; store: ItemsStore }) {
       /* 저장하지 못해도 이번 화면에서는 동작한다 */
     }
   };
+  const go = (delta: number) => {
+    const next = weekOffset + delta;
+    if (next > 0) return; // 이번 주보다 뒤로는 넘어가지 않는다
+    setWeekOffset(next);
+    setDayIndex(null);
+  };
+  const arrow: CSSProperties = { background: 'transparent', border: 'none', color: color.text, cursor: 'pointer', fontSize: 14, padding: '0 8px' };
+
   return (
     <div style={{ marginTop: 12, borderTop: '0.5px solid rgba(255,255,255,0.25)', paddingTop: 6 }}>
       <button
@@ -326,7 +354,7 @@ function DoneSection({ items, store }: { items: Item[]; store: ItemsStore }) {
         onClick={toggle}
         style={{ width: '100%', display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: 'transparent', border: 'none', color: color.blue, cursor: 'pointer', fontSize: 13, padding: '4px 0' }}
       >
-        <span>완료한 일 {items.length}</span>
+        <span>완료한 일 · 이번 주 {weekThis}건</span>
         <svg
           data-testid="done-chevron"
           width="22"
@@ -344,16 +372,62 @@ function DoneSection({ items, store }: { items: Item[]; store: ItemsStore }) {
         </svg>
       </button>
       {open && (
-        <ul data-testid="done-list" style={listStyle}>
-          {[...items].reverse().map((it) => (
-            <li key={it.id} data-testid="done-row" style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '4px 0', fontSize: 13 }}>
-              <DoneToggle done label={`${it.text} 완료 취소`} onToggle={() => void store.update(it.id, { done: false })} />
-              <span style={{ ...ellipsis, flex: 1, minWidth: 0, textDecoration: 'line-through', color: color.sub }}>{it.text}</span>
-              <span style={{ fontSize: 11, color: color.sub, flexShrink: 0 }}>{hhmm(it.updatedAt)}</span>
-              <DeleteButton label={`${it.text} 삭제`} onClick={(e) => { stop(e); void store.remove(it.id); }} />
-            </li>
-          ))}
-        </ul>
+        <div>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', margin: '8px 0 4px', fontSize: 11, color: color.sub }}>
+            <button aria-label="이전 주" onClick={() => go(-1)} style={arrow}>‹</button>
+            <span data-testid="done-week-range">{md(days[0])} – {md(days[6])}</span>
+            <button
+              aria-label="다음 주"
+              aria-disabled={weekOffset === 0}
+              onClick={() => go(1)}
+              style={{ ...arrow, opacity: weekOffset === 0 ? 0.3 : 1, cursor: weekOffset === 0 ? 'default' : 'pointer' }}
+            >
+              ›
+            </button>
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 3 }}>
+            {days.map((d, i) => (
+              <button
+                key={i}
+                aria-label={`${md(d)} ${perDay[i].length}건`}
+                aria-pressed={i === selected}
+                onClick={() => setDayIndex(i)}
+                style={{
+                  background: heat(perDay[i].length),
+                  color: color.text,
+                  border: 'none',
+                  outline: i === selected ? '1.5px solid #fff' : 'none',
+                  borderRadius: 6,
+                  padding: '3px 0',
+                  cursor: 'pointer',
+                  fontSize: 10,
+                  lineHeight: 1.3,
+                }}
+              >
+                {DAY_NAMES[d.getDay()]}
+                <b style={{ display: 'block', fontWeight: 500, fontSize: 13 }}>{perDay[i].length}</b>
+              </button>
+            ))}
+          </div>
+          <div style={{ display: 'flex', justifyContent: 'space-between', color: color.blue, fontSize: 11, margin: '8px 0 2px' }}>
+            <span>{md(days[selected])} ({DAY_NAMES[days[selected].getDay()]})</span>
+            <span>{list.length}건</span>
+          </div>
+          {list.length === 0 ? (
+            <div style={{ fontSize: 12, color: color.sub, padding: '4px 0' }}>이 날 완료한 일이 없어요.</div>
+          ) : (
+            <ul data-testid="done-list" style={listStyle}>
+              {list.map((it) => (
+                <li key={it.id} data-testid="done-row" style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '4px 0', fontSize: 13 }}>
+                  <DoneToggle done label={`${it.text} 완료 취소`} onToggle={() => void store.update(it.id, { done: false })} />
+                  <span style={{ ...ellipsis, flex: 1, minWidth: 0, textDecoration: 'line-through', color: color.sub }}>{it.text}</span>
+                  <span style={{ fontSize: 11, color: color.sub, flexShrink: 0 }}>{hhmm(it.updatedAt)}</span>
+                  <DeleteButton label={`${it.text} 삭제`} onClick={(e) => { stop(e); void store.remove(it.id); }} />
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
       )}
     </div>
   );
@@ -370,8 +444,7 @@ export function Widget({ store, hotkeyLabel, notice, onRaise, onOpenQuick, onOpe
   const now = useNow();
   const urgent = urgentTasks(store.items, now);
   const todos = plainTodos(store.items);
-  // 오늘 완료한 항목은 목록에서 빠지고 맨 아래 "완료한 일" 칸에 모인다(자정이 지나면 비워진다).
-  const doneAll = doneToday(store.items, now);
+  // 오늘 완료한 항목은 목록에서 빠지고 맨 아래 "완료한 일" 칸에 모인다(주간 달력으로 지난 날도 볼 수 있다).
   const eventsShown = upcomingEvents(store.items, now).filter((i) => !i.done);
   const isUrgent = isUrgentTask;
   const urgentShown = withNumbers(urgent);
@@ -551,7 +624,7 @@ export function Widget({ store, hotkeyLabel, notice, onRaise, onOpenQuick, onOpe
           ))}
         </ul>
       </Zone>
-      <DoneSection items={doneAll} store={store} />
+      <DoneSection items={store.items} now={now} store={store} />
       </div>
       </div>
 
